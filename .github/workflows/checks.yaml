@@ -1,0 +1,120 @@
+---
+name: Checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  extra_nix_config: |
+    substituters = https://cache.nixos.org/
+    trusted-public-keys = cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
+    experimental-features = nix-command flakes
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9  # v32.0.0
+        with:
+          extra_nix_config: |
+            ${{ env.extra_nix_config }}
+      - name: Format
+        run: nix develop -c treefmt --ci
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9  # v32.0.0
+        with:
+          extra_nix_config: |
+            ${{ env.extra_nix_config }}
+      - name: YAML lint
+        run: nix develop -c yamllint -f github .
+      - name: Markdown lint
+        run: nix develop -c markdownlint-cli2
+
+  zizmor:
+    name: zizmor static analysis
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9  # v32.0.0
+        with:
+          extra_nix_config: |
+            ${{ env.extra_nix_config }}
+      - name: zizmor static analysis
+        run: nix develop -c zizmor .github/ --format github -p
+
+  structure:
+    name: Folder structure
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9  # v32.0.0
+        with:
+          extra_nix_config: |
+            ${{ env.extra_nix_config }}
+      - name: Folder structure
+        run: nix develop -c nu scripts/check-structure.nu
+
+  content:
+    name: Front matter
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: blog
+          persist-credentials: false
+      - name: Checkout website
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: OpenGamingCollective/opengamingcollective.org
+          path: website
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115  # v6.1.1
+        with:
+          package_json_file: website/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version-file: website/.nvmrc
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - name: Install website dependencies
+        working-directory: website
+        run: pnpm install --frozen-lockfile
+      # The website's content schema checks every post, guide page and _guide.yml.
+      - name: Posts and guides
+        working-directory: website
+        env:
+          BLOG_DIR: ../blog
+        run: pnpm astro sync
+      - name: Examples
+        working-directory: website
+        env:
+          BLOG_DIR: ../blog/examples
+        run: pnpm astro sync
